@@ -1,5 +1,4 @@
 import io
-import os
 import re
 import struct
 import pandas as pd
@@ -7,6 +6,41 @@ import streamlit as st
 
 
 st.set_page_config(page_title="DAT 数据转 Excel 工具", layout="wide")
+
+
+# ===============================
+# 点位类型判断
+# ===============================
+def get_tag_type(tag: str) -> str:
+    tag = tag.split("\\")[-1].strip()
+
+    if tag in {"OUT_SO2", "SO2_AVERAGE", "SO2_SET"}:
+        return "SO2"
+
+    if tag.startswith("PDT"):
+        return "压差"
+    if tag.startswith("TE"):
+        return "温度"
+    if tag.startswith("PT"):
+        return "压力"
+    if tag.startswith("FT"):
+        return "流量"
+    if tag.startswith("LT"):
+        return "液位"
+    if tag.startswith("AT"):
+        return "分析仪"
+    if tag.startswith("CVR"):
+        return "控制阀"
+    if tag.startswith("FAN"):
+        return "风机"
+    if tag.startswith("HXF"):
+        return "换热器"
+    if tag.startswith("WATER"):
+        return "补水"
+    if tag.startswith("OUT_"):
+        return "输出"
+
+    return "其他"
 
 
 # ===============================
@@ -129,7 +163,8 @@ def read_tagname_dbf_from_bytes(file_bytes: bytes):
         rows.append({
             "TagIndex": tagindex,
             "Tagname": tagname,
-            "中文名称": tag_cn_map[tagname]
+            "中文名称": tag_cn_map[tagname],
+            "类型": get_tag_type(tagname)
         })
 
     tag_df = pd.DataFrame(rows).sort_values("TagIndex").reset_index(drop=True)
@@ -189,7 +224,10 @@ def parse_main_data_from_bytes(file_bytes: bytes, tag_map: dict):
             continue
 
         if i % 50000 == 0 or i == info["num_records"] - 1:
-            progress_bar.progress(min((i + 1) / total, 1.0), text=f"正在解析主数据... {i + 1}/{info['num_records']}")
+            progress_bar.progress(
+                min((i + 1) / total, 1.0),
+                text=f"正在解析主数据... {i + 1}/{info['num_records']}"
+            )
 
     progress_bar.empty()
     return pd.DataFrame(rows)
@@ -232,6 +270,20 @@ def pivot_all(df_long: pd.DataFrame, tag_cn_map: dict):
 
 
 # ===============================
+# 根据数据时间生成文件名
+# ===============================
+def build_output_filename(df_wide: pd.DataFrame) -> str:
+    if df_wide.empty or "时间" not in df_wide.columns:
+        return "运行数据.xlsx"
+
+    first_time = pd.to_datetime(df_wide["时间"].iloc[0], errors="coerce")
+    if pd.isna(first_time):
+        return "运行数据.xlsx"
+
+    return f"{first_time.strftime('%Y-%m-%d')}运行数据.xlsx"
+
+
+# ===============================
 # 导出 Excel 到内存
 # ===============================
 def build_excel_bytes(df_wide: pd.DataFrame, tag_df: pd.DataFrame) -> bytes:
@@ -246,7 +298,7 @@ def build_excel_bytes(df_wide: pd.DataFrame, tag_df: pd.DataFrame) -> bytes:
 # ===============================
 # 页面
 # ===============================
-st.title("DAT 数据转 Excel 网页工具")
+st.title("脱硫系统运行数据转换")
 st.caption("上传主数据 DAT 文件和 Tagname DAT 文件，自动解析全部点位并输出中文列名 Excel。")
 
 with st.sidebar:
@@ -313,11 +365,12 @@ if st.button("开始解析并生成Excel", type="primary", use_container_width=T
                 st.dataframe(tag_df, use_container_width=True)
 
                 excel_bytes = build_excel_bytes(df_wide, tag_df)
+                output_filename = build_output_filename(df_wide)
 
                 st.download_button(
                     label="下载 Excel 文件",
                     data=excel_bytes,
-                    file_name="脱硫全部数据_中文列名.xlsx",
+                    file_name=output_filename,
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     use_container_width=True
                 )
